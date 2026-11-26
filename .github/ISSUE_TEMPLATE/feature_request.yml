@@ -1,0 +1,74 @@
+name: Feature Request
+description: Propose a new feature, enhancement, or improvement for FixForward
+title: "[FEATURE] "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for suggesting an improvement to FixForward.
+        Clearly describe the problem, proposed solution, and expected value.
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem / Motivation
+      description: What problem are you trying to solve, or what opportunity have you identified?
+      placeholder: Describe the problem or motivation.
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposed
+    attributes:
+      label: Proposed Solution
+      description: Describe the feature or improvement you propose.
+      placeholder: Explain your proposed solution.
+    validations:
+      required: true
+
+  - type: textarea
+    id: benefit
+    attributes:
+      label: Expected Benefits
+      description: How will this improve FixForward or benefit its users?
+      placeholder: Describe the expected benefits.
+    validations:
+      required: true
+
+  - type: textarea
+    id: behavior
+    attributes:
+      label: Expected Behavior
+      description: Describe how the feature should work from the user's perspective.
+      placeholder: Explain the expected behavior.
+    validations:
+      required: false
+
+  - type: textarea
+    id: affected
+    attributes:
+      label: Affected Services / Components
+      description: Identify services, frontend components, infrastructure, or other modules that may be affected.
+      placeholder: |
+        - Frontend:
+        - Backend services:
+        - Infrastructure:
+    validations:
+      required: false
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives Considered
+      description: Describe alternative solutions, if any.
+    validations:
+      required: false
+
+  - type: textarea
+    id: additional
+    attributes:
+      label: Additional Context
+      description: Add diagrams, examples, references, or other relevant information.
+    validations:
+      required: false
