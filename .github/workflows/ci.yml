@@ -55,7 +55,8 @@ jobs:
             sleep 2
           done
           for attempt in $(seq 1 30); do
-            if docker compose exec -T rabbitmq rabbitmqctl list_queues name | grep -Fxq "fixforward.ml.anomaly.input"; then break; fi
+            queues="$(docker compose exec -T rabbitmq rabbitmqctl list_queues name)"
+            if printf '%s\n' "$queues" | grep -Fxq "fixforward.ml.anomaly.input" && printf '%s\n' "$queues" | grep -Fxq "fixforward.ml.anomaly.detected"; then break; fi
             sleep 2
           done
           python - <<'PY'
