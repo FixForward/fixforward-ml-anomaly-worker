@@ -53,6 +53,10 @@ jobs:
             if curl --fail http://localhost:8088/health; then break; fi
             sleep 2
           done
+          for attempt in $(seq 1 30); do
+            if docker compose exec -T rabbitmq rabbitmqctl list_queues name | grep -Fxq "fixforward.ml.anomaly.input"; then break; fi
+            sleep 2
+          done
           python - <<'PY'
           import json, time, urllib.request
           import pika
@@ -77,7 +81,7 @@ jobs:
           connection = pika.BlockingConnection(pika.URLParameters(
               "amqp://fixforward-ci:fixforward-ci-password@localhost:5672/%2F"))
           channel = connection.channel()
-          channel.queue_declare(queue="fixforward.ml.anomaly.input", durable=True)
+          # The consumer owns queue declaration and its DLX arguments; producers only publish.
           input_rows = []
           for i in range(12):
               input_rows.append({"record_id": f"queue-e2e-{i}", "entity_type": "repair_job",
