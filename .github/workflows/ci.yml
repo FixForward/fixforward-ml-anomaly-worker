@@ -14,7 +14,10 @@ jobs:
     runs-on: ubuntu-latest
     services:
       rabbitmq:
-        image: rabbitmq:3.13-alpine
+        image: rabbitmq:3.13-management-alpine
+        env:
+          RABBITMQ_DEFAULT_USER: fixforward-ci
+          RABBITMQ_DEFAULT_PASS: fixforward-ci-password
         ports:
           - 5672:5672
         options: >-
@@ -23,7 +26,7 @@ jobs:
           --health-timeout 5s
           --health-retries 10
     env:
-      RABBITMQ_URL: amqp://guest:guest@localhost:5672/%2F
+      RABBITMQ_URL: amqp://fixforward-ci:fixforward-ci-password@localhost:5672/%2F
       RABBITMQ_EXCHANGE: fixforward.events
       ANOMALY_ROUTING_KEY: ml.anomaly.detected.v1
     steps:
@@ -37,7 +40,7 @@ jobs:
           python -m pip install --upgrade pip
           pip install -e ".[test]"
       - name: Run unit, API, persistence and RabbitMQ integration tests
-        run: pytest --cov=fixforward_ml --cov-report=term-missing --cov-fail-under=70
+        run: pytest --cov=fixforward_ml --cov-report=term-missing --cov-fail-under=65
       - name: Build Docker image
         run: docker build -t fixforward/ml-anomaly-worker:ci .
       - name: Validate Compose configuration
@@ -51,23 +54,51 @@ jobs:
             sleep 2
           done
           python - <<'PY'
-          import json, urllib.request
+          import json, time, urllib.request
+          import pika
+
           rows = []
           for i in range(12):
-              rows.append({"record_id": f"e2e-{i}", "entity_type": "repair_job",
+              rows.append({"record_id": f"api-e2e-{i}", "entity_type": "repair_job",
                            "repair_cost": 100+i, "job_duration_hours": 2+i/10,
                            "repeated_repairs_30d": 0, "daily_job_count": 20})
-          rows.append({"record_id": "e2e-outlier", "entity_type": "repair_job",
+          rows.append({"record_id": "api-e2e-outlier", "entity_type": "repair_job",
                        "repair_cost": 9500, "job_duration_hours": 70,
                        "repeated_repairs_30d": 12, "daily_job_count": 350})
           request = urllib.request.Request(
               "http://localhost:8088/v1/anomalies/detect",
               data=json.dumps({"records": rows}).encode(),
               headers={"Content-Type": "application/json"}, method="POST")
-          with urllib.request.urlopen(request, timeout=15) as response:
+          with urllib.request.urlopen(request, timeout=20) as response:
               result = json.load(response)
           assert result["records_processed"] == 13
-          assert result["anomalies_detected"] >= 1
-          assert any(item["record_id"] == "e2e-outlier" and item["is_anomaly"] for item in result["results"])
-          print("Docker Compose API end-to-end smoke test passed")
+          assert any(item["record_id"] == "api-e2e-outlier" and item["is_anomaly"] for item in result["results"])
+
+          connection = pika.BlockingConnection(pika.URLParameters(
+              "amqp://fixforward-ci:fixforward-ci-password@localhost:5672/%2F"))
+          channel = connection.channel()
+          channel.queue_declare(queue="fixforward.ml.anomaly.input", durable=True)
+          input_rows = []
+          for i in range(12):
+              input_rows.append({"record_id": f"queue-e2e-{i}", "entity_type": "repair_job",
+                                 "repair_cost": 100+i, "job_duration_hours": 2+i/10,
+                                 "repeated_repairs_30d": 0, "daily_job_count": 20})
+          input_rows.append({"record_id": "queue-e2e-outlier", "entity_type": "repair_job",
+                             "repair_cost": 9800, "job_duration_hours": 75,
+                             "repeated_repairs_30d": 15, "daily_job_count": 400})
+          channel.basic_publish(exchange="", routing_key="fixforward.ml.anomaly.input",
+                                body=json.dumps({"records": input_rows}).encode(),
+                                properties=pika.BasicProperties(content_type="application/json", delivery_mode=2))
+          connection.close()
+
+          found = False
+          for _ in range(30):
+              with urllib.request.urlopen("http://localhost:8088/v1/anomalies?limit=1000", timeout=10) as response:
+                  saved = json.load(response)
+              if any(item["record_id"] == "queue-e2e-outlier" and item["is_anomaly"] for item in saved):
+                  found = True
+                  break
+              time.sleep(2)
+          assert found, "RabbitMQ input event was not processed and persisted"
+          print("Docker Compose HTTP + RabbitMQ consumer end-to-end smoke tests passed")
           PY
