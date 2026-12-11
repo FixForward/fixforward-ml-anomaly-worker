@@ -1,0 +1,30 @@
+name: ML Anomaly Worker CI
+on:
+  push:
+    branches: [main, "feature/**"]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install package and test dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[test]"
+      - name: Run tests with coverage
+        run: pytest --cov=fixforward_ml --cov-report=term-missing --cov-fail-under=75
+      - name: Build Docker image
+        run: docker build -t fixforward/ml-anomaly-worker:ci .
+      - name: Validate Compose configuration
+        run: docker compose config --quiet
