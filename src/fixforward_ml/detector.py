@@ -39,15 +39,15 @@ class AnomalyDetector:
 
         medians = frame.median(axis=0)
         mads = (frame - medians).abs().median(axis=0)
-        # A zero MAD means the feature is constant for most records. In that case,
-        # any non-median value is still a useful deviation signal.
+        q75, q25 = frame.quantile(0.75), frame.quantile(0.25)
         robust_z = (frame - medians).abs().copy()
         for feature in FEATURES:
             mad = float(mads[feature])
-            if mad > 0:
-                robust_z[feature] = robust_z[feature] / (1.4826 * mad)
-            else:
-                robust_z[feature] = np.where(robust_z[feature] > 0, 8.0, 0.0)
+            # For sparse/discrete features MAD can be zero. Fall back to IQR,
+            # then a one-unit floor to avoid flagging every small non-zero count.
+            scale = 1.4826 * mad if mad > 0 else float((q75[feature] - q25[feature]) / 1.349)
+            scale = max(scale, 1.0)
+            robust_z[feature] = robust_z[feature] / scale
         robust_z = robust_z.replace([np.inf, -np.inf], np.nan).fillna(0.0)
 
         results: list[AnomalyResult] = []
@@ -57,7 +57,7 @@ class AnomalyDetector:
                 z_value = float(robust_z.iloc[index][feature])
                 if z_value >= 3.5:
                     reasons.append(f"{feature} is unusually far from this batch baseline (robust z={z_value:.1f})")
-            is_anomaly = bool(labels[index] == -1 or reasons)
+            is_anomaly = bool((labels[index] == -1 and normalized[index] >= 0.8) or reasons)
             score = max(float(normalized[index]), min(1.0, max(
                 [float(robust_z.iloc[index][f]) / 8.0 for f in FEATURES] + [0.0]
             )))
