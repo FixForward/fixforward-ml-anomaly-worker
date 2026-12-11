@@ -1,4 +1,5 @@
 import json
+from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
@@ -24,3 +25,42 @@ def test_process_message_persists_and_publishes(monkeypatch):
 def test_process_message_rejects_invalid_payload():
     with pytest.raises(Exception):
         worker.process_message(b'{"records":[]}')
+
+
+def test_delivery_acks_successful_message(monkeypatch):
+    monkeypatch.setattr(worker, "process_message", lambda body: 1)
+    channel = MagicMock()
+    method = SimpleNamespace(delivery_tag=17)
+    worker.handle_delivery(channel, method, None, b'{}', "retry")
+    channel.basic_ack.assert_called_once_with(delivery_tag=17)
+    channel.basic_nack.assert_not_called()
+
+
+def test_delivery_sends_transient_failure_to_retry_queue(monkeypatch):
+    monkeypatch.setattr(worker, "process_message", MagicMock(side_effect=RuntimeError("temporary")))
+    channel = MagicMock()
+    method = SimpleNamespace(delivery_tag=18)
+    properties = SimpleNamespace(headers={}, content_type="application/json", content_encoding=None,
+                                 correlation_id="corr", message_id="msg", type="input")
+    worker.handle_delivery(channel, method, properties, b'{}', "retry")
+    assert channel.basic_publish.call_args.kwargs["routing_key"] == "retry"
+    assert channel.basic_publish.call_args.kwargs["properties"].headers["x-fixforward-retry-count"] == 1
+    channel.basic_ack.assert_called_once_with(delivery_tag=18)
+
+
+def test_delivery_dead_letters_after_retry_limit(monkeypatch):
+    monkeypatch.setattr(worker, "process_message", MagicMock(side_effect=RuntimeError("temporary")))
+    channel = MagicMock()
+    method = SimpleNamespace(delivery_tag=19)
+    properties = SimpleNamespace(headers={"x-fixforward-retry-count": worker.MAX_RETRIES})
+    worker.handle_delivery(channel, method, properties, b'{}', "retry")
+    channel.basic_nack.assert_called_once_with(delivery_tag=19, requeue=False)
+    channel.basic_publish.assert_not_called()
+
+
+def test_delivery_dead_letters_invalid_message(monkeypatch):
+    monkeypatch.setattr(worker, "process_message", MagicMock(side_effect=ValueError("invalid")))
+    channel = MagicMock()
+    method = SimpleNamespace(delivery_tag=20)
+    worker.handle_delivery(channel, method, None, b'{}', "retry")
+    channel.basic_nack.assert_called_once_with(delivery_tag=20, requeue=False)
