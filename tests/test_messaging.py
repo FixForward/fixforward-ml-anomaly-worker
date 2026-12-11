@@ -1,8 +1,9 @@
+import json
 from unittest.mock import MagicMock, patch
-
-from fixforward_ml.messaging import RabbitMQPublisher
-from fixforward_ml.schemas import AnomalyResult
 from datetime import datetime, timezone
+
+from fixforward_ml.messaging import EVENT_TYPE, RabbitMQPublisher
+from fixforward_ml.schemas import AnomalyResult
 
 
 def sample_result():
@@ -20,13 +21,18 @@ def test_publisher_is_disabled_without_url(monkeypatch):
 
 @patch("fixforward_ml.messaging.pika.BlockingConnection")
 def test_publisher_declares_exchange_and_confirms_delivery(mock_connection):
-    channel=MagicMock()
-    connection=MagicMock()
-    connection.channel.return_value=channel
-    mock_connection.return_value=connection
+    channel = MagicMock()
+    connection = MagicMock()
+    connection.channel.return_value = channel
+    mock_connection.return_value = connection
     RabbitMQPublisher("amqp://user:pass@localhost:5672/%2F").publish(sample_result())
     channel.exchange_declare.assert_called_once()
     channel.confirm_delivery.assert_called_once()
     channel.basic_publish.assert_called_once()
-    assert channel.basic_publish.call_args.kwargs["mandatory"] is True
+    call = channel.basic_publish.call_args.kwargs
+    assert call["mandatory"] is True
+    event = json.loads(call["body"])
+    assert event["event_type"] == EVENT_TYPE
+    assert event["schema_version"] == 1
+    assert event["data"]["record_id"] == "r1"
     connection.close.assert_called_once()
