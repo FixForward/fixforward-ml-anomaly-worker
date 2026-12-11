@@ -1,16 +1,12 @@
 def payload():
     rows = []
     for i in range(12):
-        rows.append({
-            "record_id": f"job-{i}", "entity_type": "repair_job",
+        rows.append({"record_id": f"job-{i}", "entity_type": "repair_job",
             "repair_cost": 100 + i, "job_duration_hours": 2 + i / 10,
-            "repeated_repairs_30d": 0, "daily_job_count": 20,
-        })
-    rows.append({
-        "record_id": "outlier", "entity_type": "repair_job",
+            "repeated_repairs_30d": 0, "daily_job_count": 20})
+    rows.append({"record_id": "outlier", "entity_type": "repair_job",
         "repair_cost": 9500, "job_duration_hours": 70,
-        "repeated_repairs_30d": 12, "daily_job_count": 350,
-    })
+        "repeated_repairs_30d": 12, "daily_job_count": 350})
     return {"records": rows}
 
 
@@ -38,3 +34,28 @@ def test_unknown_result_is_404(client):
 def test_invalid_negative_cost_is_rejected(client):
     body = {"records": [{"record_id": "bad", "entity_type": "repair_job", "repair_cost": -5}]}
     assert client.post("/v1/anomalies/detect", json=body).status_code == 422
+
+
+def test_mixed_entity_cohort_is_rejected(client):
+    body = {"records": [
+        {"record_id": "a", "entity_type": "repair_job", "repair_cost": 10},
+        {"record_id": "b", "entity_type": "provider", "daily_job_count": 2}
+    ]}
+    assert client.post("/v1/anomalies/detect", json=body).status_code == 422
+
+
+def test_record_without_measurements_is_rejected(client):
+    body = {"records": [{"record_id": "empty", "entity_type": "repair_job"}]}
+    assert client.post("/v1/anomalies/detect", json=body).status_code == 422
+
+
+def test_non_finite_measurement_is_rejected(client):
+    body = {"records": [{"record_id": "nan", "entity_type": "repair_job", "repair_cost": float("nan")}]}
+    assert client.post("/v1/anomalies/detect", json=body).status_code == 422
+
+
+def test_api_token_is_enforced_when_configured(client, monkeypatch):
+    monkeypatch.setenv("ANOMALY_API_TOKEN", "test-secret")
+    assert client.get("/v1/anomalies").status_code == 401
+    assert client.get("/v1/anomalies", headers={"Authorization": "Bearer wrong"}).status_code == 401
+    assert client.get("/v1/anomalies", headers={"Authorization": "Bearer test-secret"}).status_code == 200
