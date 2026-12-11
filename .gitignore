@@ -86,3 +86,9 @@ logs/
 # MinIO Local Runtime Data
 # ==========================================
 docker/minio/data/
+
+# ML worker local persistence and model artefacts
+data/*.db
+data/*.sqlite3
+*.joblib
+*.pkl
