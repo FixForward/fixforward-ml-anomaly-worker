@@ -64,3 +64,25 @@ def test_delivery_dead_letters_invalid_message(monkeypatch):
     method = SimpleNamespace(delivery_tag=20)
     worker.handle_delivery(channel, method, None, b'{}', "retry")
     channel.basic_nack.assert_called_once_with(delivery_tag=20, requeue=False)
+
+
+def test_queue_topology_declares_retry_and_dead_letter(monkeypatch):
+    channel = MagicMock()
+    retry = worker.declare_queues(channel, "input")
+    assert retry == "input.retry"
+    declared = [call.kwargs for call in channel.queue_declare.call_args_list]
+    assert any(item["queue"] == "input.dead" for item in declared)
+    retry_args = next(item["arguments"] for item in declared if item["queue"] == "input.retry")
+    assert retry_args["x-message-ttl"] == worker.RETRY_DELAY_MS
+
+
+def test_output_queue_is_bound_to_anomaly_event(monkeypatch):
+    channel = MagicMock()
+    monkeypatch.setenv("RABBITMQ_EXCHANGE", "fixforward.events")
+    monkeypatch.setenv("ANOMALY_ROUTING_KEY", "ml.anomaly.detected.v1")
+    monkeypatch.setenv("ANOMALY_OUTPUT_QUEUE", "anomaly-output")
+    worker.declare_output_queue(channel)
+    channel.queue_bind.assert_called_once_with(
+        queue="anomaly-output", exchange="fixforward.events",
+        routing_key="ml.anomaly.detected.v1"
+    )
