@@ -29,6 +29,7 @@ jobs:
       RABBITMQ_URL: amqp://fixforward-ci:fixforward-ci-password@localhost:5672/%2F
       RABBITMQ_EXCHANGE: fixforward.events
       ANOMALY_ROUTING_KEY: ml.anomaly.detected.v1
+      ANOMALY_OUTPUT_QUEUE: fixforward.ml.anomaly.detected
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -93,8 +94,6 @@ jobs:
           channel.basic_publish(exchange="", routing_key="fixforward.ml.anomaly.input",
                                 body=json.dumps({"records": input_rows}).encode(),
                                 properties=pika.BasicProperties(content_type="application/json", delivery_mode=2))
-          connection.close()
-
           found = False
           for _ in range(30):
               with urllib.request.urlopen("http://localhost:8088/v1/anomalies?limit=1000", timeout=10) as response:
@@ -104,5 +103,17 @@ jobs:
                   break
               time.sleep(2)
           assert found, "RabbitMQ input event was not processed and persisted"
-          print("Docker Compose HTTP + RabbitMQ consumer end-to-end smoke tests passed")
+          output_event = None
+          for _ in range(20):
+              method, properties, body = channel.basic_get(queue="fixforward.ml.anomaly.detected", auto_ack=True)
+              if method is not None:
+                  envelope = json.loads(body)
+                  if envelope.get("data", {}).get("record_id") == "queue-e2e-outlier":
+                      output_event = envelope
+                      break
+              time.sleep(1)
+          assert output_event is not None, "Anomaly output event was not published to the output queue"
+          assert output_event["event_type"] == "ml.anomaly.detected.v1"
+          connection.close()
+          print("Docker Compose HTTP + RabbitMQ input/output end-to-end smoke tests passed")
           PY
