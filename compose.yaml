@@ -4,7 +4,7 @@ services:
     image: fixforward/ml-anomaly-worker:local
     environment:
       ANOMALY_DB_PATH: /app/data/anomalies.db
-      RABBITMQ_URL: amqp://guest:guest@rabbitmq:5672/%2F
+      RABBITMQ_URL: amqp://fixforward-ci:fixforward-ci-password@rabbitmq:5672/%2F
       RABBITMQ_EXCHANGE: fixforward.events
       ANOMALY_ROUTING_KEY: ml.anomaly.detected.v1
     ports:
@@ -17,6 +17,9 @@ services:
     restart: unless-stopped
   rabbitmq:
     image: rabbitmq:3.13-management-alpine
+    environment:
+      RABBITMQ_DEFAULT_USER: fixforward-ci
+      RABBITMQ_DEFAULT_PASS: fixforward-ci-password
     healthcheck:
       test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
       interval: 10s
