@@ -1,0 +1,16 @@
+record_id,entity_type,repair_cost,job_duration_hours,repeated_repairs_30d,daily_job_count
+job-001,repair_job,120,2.5,0,18
+job-002,repair_job,145,3.0,0,20
+job-003,repair_job,135,2.8,1,19
+job-004,repair_job,160,3.2,0,21
+job-005,repair_job,128,2.6,0,17
+job-006,repair_job,152,3.1,1,22
+job-007,repair_job,140,2.9,0,18
+job-008,repair_job,132,2.7,0,20
+job-009,repair_job,155,3.0,1,19
+job-010,repair_job,138,2.8,0,21
+job-011,repair_job,148,3.1,0,18
+job-012,repair_job,125,2.4,0,17
+job-013,repair_job,142,2.9,0,20
+job-014,repair_job,9000,48.0,9,250
+job-015,repair_job,175,3.3,0,19
