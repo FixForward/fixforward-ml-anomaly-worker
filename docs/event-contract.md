@@ -31,6 +31,7 @@ A batch must contain one entity type. Each record must provide at least one feat
 - Routing key: `ml.anomaly.detected.v1`.
 - Event type: `ml.anomaly.detected.v1`.
 - Schema version: `1`.
+- Durable output queue: `fixforward.ml.anomaly.detected` (prototype sink queue, bound to the output routing key).
 - Delivery: persistent JSON message with publisher confirms and mandatory routing.
 - Event ID/message ID: deterministic anomaly result ID for a given entity type, record ID, occurrence timestamp and model.
 
