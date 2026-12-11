@@ -1,0 +1,29 @@
+services:
+  ml-anomaly-worker:
+    build: .
+    image: fixforward/ml-anomaly-worker:local
+    environment:
+      ANOMALY_DB_PATH: /app/data/anomalies.db
+      RABBITMQ_URL: amqp://guest:guest@rabbitmq:5672/%2F
+      RABBITMQ_EXCHANGE: fixforward.events
+      ANOMALY_ROUTING_KEY: ml.anomaly.detected.v1
+    ports:
+      - "8088:8080"
+    volumes:
+      - anomaly-data:/app/data
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+    restart: unless-stopped
+  rabbitmq:
+    image: rabbitmq:3.13-management-alpine
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    volumes:
+      - rabbitmq-data:/var/lib/rabbitmq
+volumes:
+  anomaly-data:
+  rabbitmq-data:
