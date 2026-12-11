@@ -77,6 +77,15 @@ def handle_delivery(channel, method, properties, body: bytes, retry_queue: str) 
         channel.basic_ack(delivery_tag=method.delivery_tag)
 
 
+def declare_output_queue(channel) -> None:
+    exchange = os.getenv("RABBITMQ_EXCHANGE", "fixforward.events")
+    routing_key = os.getenv("ANOMALY_ROUTING_KEY", "ml.anomaly.detected.v1")
+    output_queue = os.getenv("ANOMALY_OUTPUT_QUEUE", "fixforward.ml.anomaly.detected")
+    channel.exchange_declare(exchange=exchange, exchange_type="topic", durable=True)
+    channel.queue_declare(queue=output_queue, durable=True)
+    channel.queue_bind(queue=output_queue, exchange=exchange, routing_key=routing_key)
+
+
 def run() -> None:
     url = os.getenv("RABBITMQ_URL")
     queue = os.getenv("RABBITMQ_INPUT_QUEUE")
@@ -85,6 +94,7 @@ def run() -> None:
     connection = pika.BlockingConnection(pika.URLParameters(url))
     channel = connection.channel()
     retry_queue = declare_queues(channel, queue)
+    declare_output_queue(channel)
     channel.confirm_delivery()
     channel.basic_qos(prefetch_count=1)
     channel.basic_consume(
