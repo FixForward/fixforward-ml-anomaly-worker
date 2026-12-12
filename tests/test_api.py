@@ -65,3 +65,11 @@ def test_api_token_is_enforced_when_configured(client, monkeypatch):
     assert client.get("/v1/anomalies").status_code == 401
     assert client.get("/v1/anomalies", headers={"Authorization": "Bearer wrong"}).status_code == 401
     assert client.get("/v1/anomalies", headers={"Authorization": "Bearer test-secret"}).status_code == 200
+
+
+def test_auth_required_fails_closed_when_secret_is_missing(client, monkeypatch):
+    monkeypatch.delenv("ANOMALY_API_TOKEN", raising=False)
+    monkeypatch.setenv("ANOMALY_AUTH_REQUIRED", "true")
+    response = client.get("/v1/anomalies")
+    assert response.status_code == 503
+    assert "not configured" in response.json()["detail"]
