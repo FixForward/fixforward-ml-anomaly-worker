@@ -86,3 +86,26 @@ def test_output_queue_is_bound_to_anomaly_event(monkeypatch):
         queue="anomaly-output", exchange="fixforward.events",
         routing_key="ml.anomaly.detected.v1"
     )
+
+
+def test_retry_delay_is_configurable(monkeypatch):
+    monkeypatch.setenv("RABBITMQ_RETRY_DELAY_MS", "12000")
+    channel = MagicMock()
+    worker.declare_queues(channel, "input")
+    retry_args = next(
+        call.kwargs["arguments"]
+        for call in channel.queue_declare.call_args_list
+        if call.kwargs["queue"] == "input.retry"
+    )
+    assert retry_args["x-message-ttl"] == 12000
+
+
+def test_retry_publish_failure_does_not_ack_original(monkeypatch):
+    monkeypatch.setattr(worker, "process_message", MagicMock(side_effect=RuntimeError("temporary")))
+    channel = MagicMock()
+    channel.basic_publish.side_effect = RuntimeError("broker unavailable")
+    method = SimpleNamespace(delivery_tag=21)
+    properties = SimpleNamespace(headers={})
+    with pytest.raises(RuntimeError, match="broker unavailable"):
+        worker.handle_delivery(channel, method, properties, b"{}", "retry")
+    channel.basic_ack.assert_not_called()
