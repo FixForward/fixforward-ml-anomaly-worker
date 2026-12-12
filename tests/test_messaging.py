@@ -20,13 +20,19 @@ def test_publisher_is_disabled_without_url(monkeypatch):
 
 
 @patch("fixforward_ml.messaging.pika.BlockingConnection")
-def test_publisher_declares_exchange_and_confirms_delivery(mock_connection):
+def test_publisher_declares_exchange_queue_binding_and_confirms_delivery(mock_connection):
     channel = MagicMock()
     connection = MagicMock()
     connection.channel.return_value = channel
     mock_connection.return_value = connection
     RabbitMQPublisher("amqp://user:pass@localhost:5672/%2F").publish(sample_result())
     channel.exchange_declare.assert_called_once()
+    channel.queue_declare.assert_called_once_with(queue="fixforward.ml.anomaly.detected", durable=True)
+    channel.queue_bind.assert_called_once_with(
+        queue="fixforward.ml.anomaly.detected",
+        exchange="fixforward.events",
+        routing_key=EVENT_TYPE,
+    )
     channel.confirm_delivery.assert_called_once()
     channel.basic_publish.assert_called_once()
     call = channel.basic_publish.call_args.kwargs
