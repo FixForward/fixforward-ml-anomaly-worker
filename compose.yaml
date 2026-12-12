@@ -4,6 +4,8 @@ services:
     image: fixforward/ml-anomaly-worker:local
     environment:
       ANOMALY_DB_PATH: /app/data/anomalies.db
+      ANOMALY_API_TOKEN: ${ANOMALY_API_TOKEN:-}
+      ANOMALY_AUTH_REQUIRED: ${ANOMALY_AUTH_REQUIRED:-false}
       RABBITMQ_URL: amqp://fixforward-ci:fixforward-ci-password@rabbitmq:5672/%2F
       RABBITMQ_EXCHANGE: fixforward.events
       ANOMALY_ROUTING_KEY: ml.anomaly.detected.v1
