@@ -35,6 +35,8 @@ services:
     restart: unless-stopped
   rabbitmq:
     image: rabbitmq:3.13-management-alpine
+    ports:
+      - "127.0.0.1:5673:5672"
     environment:
       RABBITMQ_DEFAULT_USER: fixforward-ci
       RABBITMQ_DEFAULT_PASS: fixforward-ci-password
