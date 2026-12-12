@@ -8,7 +8,7 @@ import urllib.request
 import pika
 
 
-API_BASE = os.getenv("ANOMALY_API_BASE_URL", "http://127.0.0.1:8088")
+API_BASE = os.getenv("ANOMALY_API_BASE_URL", "http://127.0.0.1:8090")
 RABBITMQ_URL = os.getenv(
     "COMPOSE_RABBITMQ_URL",
     "amqp://fixforward-ci:fixforward-ci-password@127.0.0.1:5673/%2F",
