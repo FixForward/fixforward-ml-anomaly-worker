@@ -20,7 +20,7 @@ jobs:
     timeout-minutes: 45
     services:
       rabbitmq:
-        image: rabbitmq:4
+        image: rabbitmq:3.13
         env:
           RABBITMQ_DEFAULT_USER: fixforward-ci
           RABBITMQ_DEFAULT_PASS: fixforward-ci-password
