@@ -9,7 +9,7 @@ services:
       ANOMALY_ROUTING_KEY: ml.anomaly.detected.v1
       ANOMALY_OUTPUT_QUEUE: fixforward.ml.anomaly.detected
     ports:
-      - "8088:8080"
+      - "127.0.0.1:8090:8080"
     volumes:
       - anomaly-data:/app/data
     depends_on:
