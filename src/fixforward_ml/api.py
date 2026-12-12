@@ -2,7 +2,9 @@ import hmac
 import os
 from functools import lru_cache
 
-from fastapi import Depends, FastAPI, Header, HTTPException, Query, status
+from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, status
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
 
 from .detector import AnomalyDetector
 from .messaging import RabbitMQPublisher
@@ -25,6 +27,19 @@ def require_token(authorization: str | None = Header(default=None)) -> None:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid service token")
 
 app = FastAPI(title="FixForward ML Anomaly Worker", version="0.1.0")
+
+
+@app.exception_handler(RequestValidationError)
+async def validation_error_response(request: Request, exc: RequestValidationError) -> JSONResponse:
+    # Exclude raw input values from validation errors. Apart from avoiding
+    # accidental data disclosure, this keeps NaN/Infinity input values from
+    # breaking strict JSON response serialization.
+    details = [
+        {"loc": list(error.get("loc", ())), "msg": error.get("msg", "Invalid value"),
+         "type": error.get("type", "value_error")}
+        for error in exc.errors()
+    ]
+    return JSONResponse(status_code=422, content={"detail": details})
 
 @app.get("/health", response_model=HealthResponse)
 def health() -> HealthResponse:
