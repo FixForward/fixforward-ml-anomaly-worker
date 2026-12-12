@@ -50,8 +50,14 @@ def test_record_without_measurements_is_rejected(client):
 
 
 def test_non_finite_measurement_is_rejected(client):
-    body = {"records": [{"record_id": "nan", "entity_type": "repair_job", "repair_cost": float("nan")}]}
-    assert client.post("/v1/anomalies/detect", json=body).status_code == 422
+    # Send NaN as raw JSON so the request reaches FastAPI. httpx's json=
+    # encoder correctly refuses to serialize non-finite Python floats.
+    response = client.post(
+        "/v1/anomalies/detect",
+        content='{"records":[{"record_id":"nan","entity_type":"repair_job","repair_cost":NaN}]}',
+        headers={"Content-Type": "application/json"},
+    )
+    assert response.status_code == 422
 
 
 def test_api_token_is_enforced_when_configured(client, monkeypatch):
