@@ -26,9 +26,10 @@ def evaluate_csv(dataset_path: str | Path, contamination_values: list[float]) ->
     if LABEL_COLUMN not in frame.columns:
         raise ValueError(f"Dataset must contain the {LABEL_COLUMN!r} ground-truth column")
     labels_series = frame.pop(LABEL_COLUMN)
-    if labels_series.isna().any() or not set(labels_series.astype(int).unique()).issubset({0, 1}):
+    numeric_labels = pd.to_numeric(labels_series, errors="coerce")
+    if numeric_labels.isna().any() or not numeric_labels.isin([0, 1]).all():
         raise ValueError("Ground-truth labels must be non-null integers: 0=normal, 1=anomaly")
-    labels = labels_series.astype(int).tolist()
+    labels = numeric_labels.astype(int).tolist()
     if len(set(labels)) != 2:
         raise ValueError("Evaluation cohort must contain both normal and anomaly examples")
     records = [AnomalyRecord(**row) for row in frame.to_dict(orient="records")]
@@ -73,7 +74,7 @@ def main() -> None:
     report = evaluate_csv(args.csv, values)
     rendered = json.dumps(report, indent=2)
     if args.output:
-        Path(args.output).write_text(rendered + "\\n", encoding="utf-8")
+        Path(args.output).write_text(rendered + "\n", encoding="utf-8")
     print(rendered)
 
 
