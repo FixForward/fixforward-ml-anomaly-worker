@@ -1,4 +1,5 @@
 name: ML Anomaly Worker CI
+
 on:
   push:
     branches: [main, "feature/**"]
@@ -11,110 +12,141 @@ permissions:
 
 jobs:
   test:
-    runs-on: ubuntu-latest
-    services:
-      rabbitmq:
-        image: rabbitmq:3.13-management-alpine
-        env:
-          RABBITMQ_DEFAULT_USER: fixforward-ci
-          RABBITMQ_DEFAULT_PASS: fixforward-ci-password
-        ports:
-          - 5672:5672
-        options: >-
-          --health-cmd "rabbitmq-diagnostics -q ping"
-          --health-interval 10s
-          --health-timeout 5s
-          --health-retries 10
+    runs-on: [self-hosted, Windows, X64]
+    timeout-minutes: 45
     env:
-      RABBITMQ_URL: amqp://fixforward-ci:fixforward-ci-password@localhost:5672/%2F
+      RABBITMQ_CONTAINER: fixforward-r8-ci-${{ github.run_id }}-${{ github.run_attempt }}
       RABBITMQ_EXCHANGE: fixforward.events
       ANOMALY_ROUTING_KEY: ml.anomaly.detected.v1
       ANOMALY_OUTPUT_QUEUE: fixforward.ml.anomaly.detected
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Start or recover Docker Desktop Linux engine
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dockerService = Get-Service -Name 'com.docker.service' -ErrorAction SilentlyContinue
+          if ($dockerService -and $dockerService.Status -ne 'Running') {
+            try { Start-Service -Name 'com.docker.service' } catch {
+              Write-Host "Docker service start delegated to Desktop process: $($_.Exception.Message)"
+            }
+          }
+          $desktopCandidates = @(
+            (Join-Path $env:ProgramFiles 'Docker\Docker\Docker Desktop.exe'),
+            (Join-Path $env:LOCALAPPDATA 'Programs\Docker\Docker\Docker Desktop.exe')
+          )
+          $desktopPath = $desktopCandidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+          if (-not $desktopPath) { throw 'Docker Desktop executable was not found on this self-hosted runner.' }
+          if (-not (Get-Process -Name 'Docker Desktop' -ErrorAction SilentlyContinue)) {
+            Start-Process -FilePath $desktopPath -ArgumentList '--minimized'
+          }
+          $contexts = docker context ls --format '{{.Name}}'
+          if ($LASTEXITCODE -ne 0) { throw 'Docker CLI cannot list contexts.' }
+          if ($contexts -contains 'desktop-linux') {
+            docker context use desktop-linux
+            if ($LASTEXITCODE -ne 0) { throw 'Could not select desktop-linux context.' }
+          }
+          $engineReady = $false
+          for ($attempt = 0; $attempt -lt 90; $attempt++) {
+            try {
+              $dockerInfo = & docker info --format '{{.OSType}}' 2>$null
+              if ($LASTEXITCODE -eq 0 -and (($dockerInfo | Out-String).Trim() -eq 'linux')) {
+                $engineReady = $true
+                break
+              }
+            } catch {
+              Write-Host 'Docker daemon is not ready yet; retrying.'
+            }
+            Start-Sleep -Seconds 2
+          }
+          if (-not $engineReady) {
+            docker context ls
+            throw 'Docker Desktop Linux engine did not become ready within 180 seconds. Check WSL2 and runner user-session permissions.'
+          }
+          docker version
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
         with:
-          python-version: "3.12"
+          python-version: '3.12'
           cache: pip
+
+      - name: Start isolated RabbitMQ for integration tests
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $rabbitPassword = "r8-ci-$($env:GITHUB_RUN_ID)-$($env:GITHUB_RUN_ATTEMPT)"
+          docker rm -f $env:RABBITMQ_CONTAINER 2>$null | Out-Null
+          docker run --detach --name $env:RABBITMQ_CONTAINER --publish '127.0.0.1::5672' --env 'RABBITMQ_DEFAULT_USER=fixforward-ci' --env "RABBITMQ_DEFAULT_PASS=$rabbitPassword" rabbitmq:4
+          if ($LASTEXITCODE -ne 0) { throw 'Could not start RabbitMQ for R8 integration tests.' }
+          $ready = $false
+          for ($attempt = 0; $attempt -lt 60; $attempt++) {
+            try {
+              docker exec --user rabbitmq $env:RABBITMQ_CONTAINER rabbitmq-diagnostics -q ping 2>$null
+              if ($LASTEXITCODE -eq 0) { $ready = $true; break }
+            } catch { }
+            Start-Sleep -Seconds 2
+          }
+          if (-not $ready) {
+            docker logs $env:RABBITMQ_CONTAINER
+            throw 'RabbitMQ did not become ready within 120 seconds.'
+          }
+          $mapping = docker port $env:RABBITMQ_CONTAINER 5672/tcp
+          if ($LASTEXITCODE -ne 0 -or -not $mapping) { throw 'Could not determine RabbitMQ host port.' }
+          $port = ($mapping | Select-Object -First 1).ToString().Split(':')[-1]
+          "RABBITMQ_URL=amqp://fixforward-ci:$rabbitPassword@127.0.0.1:$port/%2F" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          Write-Host "RabbitMQ integration broker ready on port $port."
+
       - name: Install package and test dependencies
+        shell: powershell
         run: |
           python -m pip install --upgrade pip
-          pip install -e ".[test]"
-      - name: Run unit, API, persistence and RabbitMQ integration tests
-        run: pytest --cov=fixforward_ml --cov-report=term-missing --cov-fail-under=65
-      - name: Build Docker image
-        run: docker build -t fixforward/ml-anomaly-worker:ci .
-      - name: Validate Compose configuration
-        run: docker compose config --quiet
-      - name: Run Docker Compose end-to-end smoke test
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m pip install -e '.[test]'
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Run unit, API, persistence, model and RabbitMQ integration tests
+        shell: powershell
         run: |
-          docker compose up --build -d
-          trap 'docker compose down -v' EXIT
-          for attempt in $(seq 1 30); do
-            if curl --fail http://localhost:8088/health; then break; fi
-            sleep 2
-          done
-          for attempt in $(seq 1 30); do
-            queues="$(docker compose exec -T rabbitmq rabbitmqctl list_queues name)"
-            if printf '%s\n' "$queues" | grep -Fxq "fixforward.ml.anomaly.input" && printf '%s\n' "$queues" | grep -Fxq "fixforward.ml.anomaly.detected"; then break; fi
-            sleep 2
-          done
-          python - <<'PY'
-          import json, time, urllib.request
-          import pika
+          python -m pytest --cov=fixforward_ml --cov-report=term-missing --cov-fail-under=65
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-          rows = []
-          for i in range(12):
-              rows.append({"record_id": f"api-e2e-{i}", "entity_type": "repair_job",
-                           "repair_cost": 100+i, "job_duration_hours": 2+i/10,
-                           "repeated_repairs_30d": 0, "daily_job_count": 20})
-          rows.append({"record_id": "api-e2e-outlier", "entity_type": "repair_job",
-                       "repair_cost": 9500, "job_duration_hours": 70,
-                       "repeated_repairs_30d": 12, "daily_job_count": 350})
-          request = urllib.request.Request(
-              "http://localhost:8088/v1/anomalies/detect",
-              data=json.dumps({"records": rows}).encode(),
-              headers={"Content-Type": "application/json"}, method="POST")
-          with urllib.request.urlopen(request, timeout=20) as response:
-              result = json.load(response)
-          assert result["records_processed"] == 13
-          assert any(item["record_id"] == "api-e2e-outlier" and item["is_anomaly"] for item in result["results"])
+      - name: Build Docker image
+        shell: powershell
+        run: |
+          docker build --pull --progress=plain --tag fixforward/ml-anomaly-worker:${{ github.sha }} .
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-          connection = pika.BlockingConnection(pika.URLParameters(
-              "amqp://fixforward-ci:fixforward-ci-password@localhost:5672/%2F"))
-          channel = connection.channel()
-          # The consumer owns queue declaration and its DLX arguments; producers only publish.
-          input_rows = []
-          for i in range(12):
-              input_rows.append({"record_id": f"queue-e2e-{i}", "entity_type": "repair_job",
-                                 "repair_cost": 100+i, "job_duration_hours": 2+i/10,
-                                 "repeated_repairs_30d": 0, "daily_job_count": 20})
-          input_rows.append({"record_id": "queue-e2e-outlier", "entity_type": "repair_job",
-                             "repair_cost": 9800, "job_duration_hours": 75,
-                             "repeated_repairs_30d": 15, "daily_job_count": 400})
-          channel.basic_publish(exchange="", routing_key="fixforward.ml.anomaly.input",
-                                body=json.dumps({"records": input_rows}).encode(),
-                                properties=pika.BasicProperties(content_type="application/json", delivery_mode=2))
-          found = False
-          for _ in range(30):
-              with urllib.request.urlopen("http://localhost:8088/v1/anomalies?limit=1000", timeout=10) as response:
-                  saved = json.load(response)
-              if any(item["record_id"] == "queue-e2e-outlier" and item["is_anomaly"] for item in saved):
-                  found = True
-                  break
-              time.sleep(2)
-          assert found, "RabbitMQ input event was not processed and persisted"
-          output_event = None
-          for _ in range(20):
-              method, properties, body = channel.basic_get(queue="fixforward.ml.anomaly.detected", auto_ack=True)
-              if method is not None:
-                  envelope = json.loads(body)
-                  if envelope.get("data", {}).get("record_id") == "queue-e2e-outlier":
-                      output_event = envelope
-                      break
-              time.sleep(1)
-          assert output_event is not None, "Anomaly output event was not published to the output queue"
-          assert output_event["event_type"] == "ml.anomaly.detected.v1"
-          connection.close()
-          print("Docker Compose HTTP + RabbitMQ input/output end-to-end smoke tests passed")
-          PY
+      - name: Validate Compose configuration
+        shell: powershell
+        run: |
+          docker compose config --quiet
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Run Docker Compose HTTP and RabbitMQ end-to-end smoke test
+        shell: powershell
+        env:
+          COMPOSE_RABBITMQ_URL: amqp://fixforward-ci:fixforward-ci-password@127.0.0.1:5673/%2F
+        run: |
+          docker compose up --build --detach
+          if ($LASTEXITCODE -ne 0) { throw 'Docker Compose failed to start the R8 stack.' }
+          python scripts/compose_e2e.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Collect diagnostics on failure
+        if: failure()
+        shell: powershell
+        run: |
+          docker compose ps
+          docker compose logs --no-color
+          docker logs $env:RABBITMQ_CONTAINER
+
+      - name: Stop Compose and integration containers
+        if: always()
+        shell: powershell
+        run: |
+          docker compose down --volumes --remove-orphans 2>$null
+          docker rm --force $env:RABBITMQ_CONTAINER 2>$null
+          if ($LASTEXITCODE -gt 1) { Write-Warning 'R8 integration broker cleanup returned a non-zero status.' }
