@@ -1,0 +1,27 @@
+name: ML Anomaly Worker Docker Build
+
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ml-anomaly-docker-${{ github.head_ref || github.ref_name }}
+  cancel-in-progress: true
+
+jobs:
+  docker-build:
+    name: Build Docker image on GitHub-hosted Linux
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Build Docker image
+        run: docker build --pull --progress=plain --tag fixforward/ml-anomaly-worker:${{ github.sha }} .

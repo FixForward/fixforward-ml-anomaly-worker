@@ -1,0 +1,52 @@
+services:
+  ml-anomaly-worker:
+    build: .
+    image: fixforward/ml-anomaly-worker:local
+    environment:
+      ANOMALY_DB_PATH: /app/data/anomalies.db
+      RABBITMQ_URL: amqp://fixforward-ci:fixforward-ci-password@rabbitmq:5672/%2F
+      RABBITMQ_EXCHANGE: fixforward.events
+      ANOMALY_ROUTING_KEY: ml.anomaly.detected.v1
+      ANOMALY_OUTPUT_QUEUE: fixforward.ml.anomaly.detected
+    ports:
+      - "127.0.0.1:8090:8080"
+    volumes:
+      - anomaly-data:/app/data
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+    restart: unless-stopped
+  anomaly-consumer:
+    build: .
+    image: fixforward/ml-anomaly-worker:local
+    command: ["python", "-m", "fixforward_ml.worker"]
+    environment:
+      ANOMALY_DB_PATH: /app/data/anomalies.db
+      RABBITMQ_URL: amqp://fixforward-ci:fixforward-ci-password@rabbitmq:5672/%2F
+      RABBITMQ_EXCHANGE: fixforward.events
+      ANOMALY_ROUTING_KEY: ml.anomaly.detected.v1
+      ANOMALY_OUTPUT_QUEUE: fixforward.ml.anomaly.detected
+      RABBITMQ_INPUT_QUEUE: fixforward.ml.anomaly.input
+    volumes:
+      - anomaly-data:/app/data
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+    restart: unless-stopped
+  rabbitmq:
+    image: rabbitmq:3.13-management-alpine
+    ports:
+      - "127.0.0.1:5673:5672"
+    environment:
+      RABBITMQ_DEFAULT_USER: fixforward-ci
+      RABBITMQ_DEFAULT_PASS: fixforward-ci-password
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    volumes:
+      - rabbitmq-data:/var/lib/rabbitmq
+volumes:
+  anomaly-data:
+  rabbitmq-data:
