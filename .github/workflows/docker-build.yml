@@ -13,14 +13,61 @@ permissions:
 jobs:
   docker-build:
     name: Build Docker image
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
+    runs-on: [self-hosted, Windows, X64]
+    timeout-minutes: 25
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - name: Start or recover Docker Desktop Linux engine
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dockerService = Get-Service -Name 'com.docker.service' -ErrorAction SilentlyContinue
+          if ($dockerService -and $dockerService.Status -ne 'Running') {
+            try { Start-Service -Name 'com.docker.service' } catch {
+              Write-Host "Docker service start delegated to Desktop process: $($_.Exception.Message)"
+            }
+          }
+          $desktopCandidates = @(
+            (Join-Path $env:ProgramFiles 'Docker\Docker\Docker Desktop.exe'),
+            (Join-Path $env:LOCALAPPDATA 'Programs\Docker\Docker\Docker Desktop.exe')
+          )
+          $desktopPath = $desktopCandidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+          if (-not $desktopPath) { throw 'Docker Desktop executable was not found on this self-hosted runner.' }
+          if (-not (Get-Process -Name 'Docker Desktop' -ErrorAction SilentlyContinue)) {
+            Start-Process -FilePath $desktopPath -ArgumentList '--minimized'
+          }
+          $contexts = docker context ls --format '{{.Name}}'
+          if ($LASTEXITCODE -ne 0) { throw 'Docker CLI cannot list contexts.' }
+          if ($contexts -contains 'desktop-linux') {
+            docker context use desktop-linux
+            if ($LASTEXITCODE -ne 0) { throw 'Could not select desktop-linux context.' }
+          }
+          $engineReady = $false
+          for ($attempt = 0; $attempt -lt 90; $attempt++) {
+            try {
+              $dockerInfo = & docker info --format '{{.OSType}}' 2>$null
+              if ($LASTEXITCODE -eq 0 -and (($dockerInfo | Out-String).Trim() -eq 'linux')) {
+                $engineReady = $true
+                break
+              }
+            } catch {
+              Write-Host 'Docker daemon is not ready yet; retrying.'
+            }
+            Start-Sleep -Seconds 2
+          }
+          if (-not $engineReady) { throw 'Docker Desktop Linux engine did not become ready within 180 seconds.' }
+          docker version
+
       - name: Validate Compose configuration
-        run: docker compose config --quiet
+        shell: powershell
+        run: |
+          docker compose config --quiet
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Build runtime image
-        run: docker build --pull --progress=plain --tag fixforward/ml-anomaly-worker:ci .
+        shell: powershell
+        run: |
+          docker build --pull --progress=plain --tag fixforward/ml-anomaly-worker:ci .
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
