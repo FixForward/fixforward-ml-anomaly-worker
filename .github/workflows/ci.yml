@@ -53,6 +53,9 @@ jobs:
       - name: Run unit, API, persistence, model and RabbitMQ tests
         run: python -m pytest --cov=fixforward_ml --cov-report=term-missing --cov-fail-under=65
 
+      - name: Run labelled cohort evaluation smoke test
+        run: python -m fixforward_ml.evaluation data/sample_repair_operations.csv --contamination 0.08
+
       - name: Build ML Anomaly Worker Docker image
         run: docker build --pull --progress=plain --tag fixforward/ml-anomaly-worker:${{ github.sha }} .
 
