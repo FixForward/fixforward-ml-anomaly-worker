@@ -78,7 +78,7 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $rabbitPassword = "r8-ci-$($env:GITHUB_RUN_ID)-$($env:GITHUB_RUN_ATTEMPT)"
-          docker rm -f $env:RABBITMQ_CONTAINER 2>$null | Out-Null
+          try { docker rm -f $env:RABBITMQ_CONTAINER 2>&1 | Out-Null } catch { Write-Host 'No previous R8 broker container to remove.' }
           docker run --detach --name $env:RABBITMQ_CONTAINER --publish '127.0.0.1::5672' --env 'RABBITMQ_DEFAULT_USER=fixforward-ci' --env "RABBITMQ_DEFAULT_PASS=$rabbitPassword" rabbitmq:4
           if ($LASTEXITCODE -ne 0) { throw 'Could not start RabbitMQ for R8 integration tests.' }
           $ready = $false
@@ -132,6 +132,19 @@ jobs:
         run: |
           docker compose up --build --detach
           if ($LASTEXITCODE -ne 0) { throw 'Docker Compose failed to start the R8 stack.' }
+          $topologyReady = $false
+          for ($attempt = 0; $attempt -lt 60; $attempt++) {
+            $queueList = docker compose exec -T rabbitmq rabbitmqctl list_queues name 2>$null
+            if ($LASTEXITCODE -eq 0 -and $queueList -contains 'fixforward.ml.anomaly.input' -and $queueList -contains 'fixforward.ml.anomaly.detected') {
+              $topologyReady = $true
+              break
+            }
+            Start-Sleep -Seconds 2
+          }
+          if (-not $topologyReady) {
+            docker compose logs --no-color anomaly-consumer rabbitmq
+            throw 'R8 RabbitMQ input/output queue topology was not declared by the consumer.'
+          }
           python scripts/compose_e2e.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
