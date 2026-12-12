@@ -1,7 +1,7 @@
 """RabbitMQ consumer for batch anomaly detection events.
 
 Input messages contain a DetectionRequest JSON object. Invalid messages are dead-lettered;
-transient failures receive up to three delayed retries.
+transient failures receive a configurable number of delayed retries.
 """
 import json
 import os
@@ -31,6 +31,9 @@ def process_message(body: bytes) -> int:
 def declare_queues(channel, queue: str) -> str:
     retry_queue = f"{queue}.retry"
     dead_queue = f"{queue}.dead"
+    retry_delay_ms = int(os.getenv("RABBITMQ_RETRY_DELAY_MS", str(RETRY_DELAY_MS)))
+    if retry_delay_ms < 1:
+        raise ValueError("RABBITMQ_RETRY_DELAY_MS must be positive")
     channel.queue_declare(
         queue=queue, durable=True,
         arguments={"x-dead-letter-exchange": "", "x-dead-letter-routing-key": dead_queue},
@@ -39,7 +42,7 @@ def declare_queues(channel, queue: str) -> str:
     channel.queue_declare(
         queue=retry_queue, durable=True,
         arguments={
-            "x-message-ttl": RETRY_DELAY_MS,
+            "x-message-ttl": retry_delay_ms,
             "x-dead-letter-exchange": "",
             "x-dead-letter-routing-key": queue,
         },
@@ -55,7 +58,10 @@ def handle_delivery(channel, method, properties, body: bytes, retry_queue: str) 
     except Exception:
         headers = dict((properties.headers or {}) if properties else {})
         retry_count = int(headers.get("x-fixforward-retry-count", 0))
-        if retry_count >= MAX_RETRIES:
+        max_retries = int(os.getenv("RABBITMQ_MAX_RETRIES", str(MAX_RETRIES)))
+        if max_retries < 0:
+            raise ValueError("RABBITMQ_MAX_RETRIES cannot be negative")
+        if retry_count >= max_retries:
             channel.basic_nack(delivery_tag=method.delivery_tag, requeue=False)
         else:
             headers["x-fixforward-retry-count"] = retry_count + 1
@@ -68,6 +74,8 @@ def handle_delivery(channel, method, properties, body: bytes, retry_queue: str) 
                 message_id=getattr(properties, "message_id", None),
                 type=getattr(properties, "type", None),
             )
+            # Only acknowledge after the retry publish succeeds. A broker error
+            # escapes so the unacknowledged original can be redelivered.
             channel.basic_publish(
                 exchange="", routing_key=retry_queue, body=body,
                 properties=retry_properties, mandatory=True,
