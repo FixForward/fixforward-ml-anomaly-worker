@@ -34,7 +34,7 @@ services:
         condition: service_healthy
     restart: unless-stopped
   rabbitmq:
-    image: rabbitmq:3.13-management-alpine
+    image: rabbitmq:4-management-alpine
     ports:
       - "127.0.0.1:5673:5672"
     environment:
