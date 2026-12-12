@@ -23,6 +23,12 @@ def get_publisher() -> RabbitMQPublisher:
 
 def require_token(authorization: str | None = Header(default=None)) -> None:
     configured = os.getenv("ANOMALY_API_TOKEN")
+    auth_required = os.getenv("ANOMALY_AUTH_REQUIRED", "false").strip().lower() in {"1", "true", "yes"}
+    if auth_required and not configured:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Service authentication is required but ANOMALY_API_TOKEN is not configured",
+        )
     if configured and not hmac.compare_digest(authorization or "", f"Bearer {configured}"):
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid service token")
 
@@ -54,6 +60,7 @@ def detect(
 ) -> DetectionResponse:
     results = detector.detect(request.records, request.contamination)
     # Persist before publishing so a broker outage does not lose the analysis result.
+    # Result IDs are deterministic; stores and downstream consumers must deduplicate event IDs.
     store.save_many(results)
     for result in results:
         if result.is_anomaly:
