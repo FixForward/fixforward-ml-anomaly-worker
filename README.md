@@ -56,7 +56,7 @@ Set `ANOMALY_API_TOKEN` to require a Bearer token on non-health endpoints. Keep 
 
 ```bash
 docker compose up --build -d
-curl http://localhost:8088/health
+curl http://localhost:8090/health
 ```
 
 Compose starts the HTTP API, a RabbitMQ input consumer and RabbitMQ broker. The consumer listens on `fixforward.ml.anomaly.input`; producers publish a `DetectionRequest` JSON object to the default exchange using that queue as routing key. Anomaly output is published on routing key `ml.anomaly.detected.v1` on topic exchange `fixforward.events` as a versioned event envelope. The event contract is provisional and must be aligned with consuming services before production rollout. Invalid input is dead-lettered; transient failures receive three delayed retries.
