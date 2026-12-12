@@ -50,8 +50,9 @@ class ResultStore:
         if not results:
             return
         with self._lock, self._connection() as connection:
+            # Redelivery must not replace the first persisted result for the same ID.
             connection.executemany(
-                "INSERT OR REPLACE INTO anomaly_results VALUES (?, ?, ?, ?, ?)",
+                "INSERT OR IGNORE INTO anomaly_results VALUES (?, ?, ?, ?, ?)",
                 [(r.anomaly_id, r.record_id, int(r.is_anomaly), r.occurred_at.isoformat(), r.model_dump_json()) for r in results],
             )
 
