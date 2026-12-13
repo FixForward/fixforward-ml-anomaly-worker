@@ -71,7 +71,9 @@ python -m fixforward_ml.cli data/sample_repair_operations.csv
 
 ## Evaluation
 
-The package exposes `evaluate_predictions` for labelled validation sets (precision, recall and F1). The sample CSV includes synthetic `is_anomaly` labels. Run `python -m fixforward_ml.cli data/sample_repair_operations.csv` to print the model results and sample metrics. The fixture is a regression check, not a production benchmark. Unsupervised detection quality must be reviewed against labelled historical examples and domain-approved thresholds before operational use. See [Model Card](docs/model-card.md).
+The package exposes `evaluate_predictions` for labelled validation sets (precision, recall and F1). Run `python -m fixforward_ml.evaluation data/sample_repair_operations.csv` to generate a JSON report with a dataset SHA-256, precision, recall, F1, confusion matrix, false-positive/false-negative rates and affected record IDs across contamination values. The input must be a preselected labelled holdout cohort; labels are used only for metrics. The synthetic fixture is not a production benchmark. See [Model Card](docs/model-card.md) and [Production Readiness](docs/production-readiness.md).
+
+Set `ANOMALY_AUTH_REQUIRED=true` and provide `ANOMALY_API_TOKEN` in shared deployments. If authentication is required but the token is missing, protected endpoints fail closed with HTTP 503.
 
 ## Tests
 
